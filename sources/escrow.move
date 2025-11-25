@@ -1,0 +1,81 @@
+module escrow::escrow;
+
+use sui::balance::{Self, Balance};
+use std::type_name::{Self, TypeName};
+use sui::coin::Coin;
+
+public struct Escrow<phantom CoinA, phantom CoinB> has key {
+    id: UID,
+    deposit: Balance<CoinA>,
+    requested_amount: u64,
+    requested_coin_type: TypeName,
+    receive: Balance<CoinB>,
+    creator: address,
+}
+
+public fun create_escrow<CoinA, CoinB>(
+    deposit_coin: Coin<CoinA>,
+    request_amount: u64,
+    ctx: &mut TxContext,
+    ) : Escrow<CoinA, CoinB> {
+    let sender = ctx.sender();
+
+    let escrow = Escrow<CoinA, CoinB> {
+        id: object::new(ctx),
+        deposit: deposit_coin.into_balance(),
+        requested_coin_type: type_name::with_defining_ids<CoinB>(),
+        requested_amount: request_amount,
+        receive: balance::zero(),
+        creator: sender,
+    };
+
+    escrow
+}
+
+public fun accept_escrow<CoinA, CoinB>(
+    escrow : &mut Escrow<CoinA, CoinB>,
+    deposit_coin: Coin<CoinB>,
+    ctx: &mut TxContext,
+) : Coin<CoinA> {
+    assert!(deposit_coin.value() == escrow.requested_amount, 0); // pastikan bahwa amount sesiao dengan yang di request
+
+    assert!(escrow.requested_coin_type == type_name::with_defining_ids<CoinB>(), 1); // pastikan bahwa tipe coin sama
+
+    balance::join(&mut escrow.receive, deposit_coin.into_balance()); // masukkan coin yang di deposit ke balance receive
+
+    // karena syarat terpenuhi, maka kembalikan coin deposit akan diberikan kepada penerima escrow
+    let coin_a_amount = escrow.deposit.value();
+    let coin_a = escrow.deposit.split(coin_a_amount);
+
+    coin_a.into_coin(ctx)
+}
+
+public fun complete_escrow<CoinA, CoinB>(
+    escrow: &mut Escrow<CoinA, CoinB>,
+    ctx: &mut TxContext,
+) : Coin<CoinB> {
+    let sender = ctx.sender();
+    assert!(sender == escrow.creator, 0);
+
+    let coin_b = escrow.receive.split(escrow.requested_amount);
+    coin_b.into_coin(ctx)
+}
+
+public fun cancel_escrow<CoinA, CoinB>(
+    escrow: &mut Escrow<CoinA, CoinB>,
+    ctx: &mut TxContext,
+) : Coin<CoinA> {
+    let sender = ctx.sender();
+    
+    // Pastikan hanya creator yang bisa cancel escrow
+    assert!(sender == escrow.creator, 0);
+    
+    // Pastikan escrow belum diterima oleh siapapun (receive balance masih kosong)
+    assert!(escrow.receive.value() == 0, 2);
+    
+    // Kembalikan semua coin yang di-deposit ke creator
+    let coin_a_amount = escrow.deposit.value();
+    let coin_a = escrow.deposit.split(coin_a_amount);
+    
+    coin_a.into_coin(ctx)
+}
